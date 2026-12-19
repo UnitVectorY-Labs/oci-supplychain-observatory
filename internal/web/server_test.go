@@ -139,3 +139,124 @@ func TestUnknownArtifactViewReturnsNotFound(t *testing.T) {
 		t.Fatalf("status = %d", recorder.Code)
 	}
 }
+
+func TestEmptyInspectRedirectsHome(t *testing.T) {
+	server := newTestServer(t)
+	recorder := httptest.NewRecorder()
+	server.handleInspect(recorder, httptest.NewRequest(http.MethodGet, "/inspect", nil))
+	if recorder.Code != http.StatusSeeOther || recorder.Header().Get("Location") != "/" {
+		t.Fatalf("status=%d location=%q", recorder.Code, recorder.Header().Get("Location"))
+	}
+}
+
+func TestUVYDesignComplianceAndOptionalVersionFooter(t *testing.T) {
+	cfg := config.Config{
+		Version:         "v1.2.3",
+		ShowVersion:     true,
+		AllowedList:     []string{"ghcr.io"},
+		AllowedRegistry: map[string]bool{"ghcr.io": true},
+	}
+	service := inspect.NewService(cfg, nil, cache.NewMemory[*inspect.Report](), nil)
+	server, err := New(cfg, service, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var rendered bytes.Buffer
+	if err := server.templates.ExecuteTemplate(&rendered, "index.html", IndexData{Allowed: cfg.AllowedList}); err != nil {
+		t.Fatal(err)
+	}
+	html := rendered.String()
+	for _, want := range []string{
+		"/static/css/uvy.css",
+		"/static/js/uvy.js",
+		`class="uvy-mark"`,
+		`id="theme"`,
+		"UnitVectorY-Labs",
+		"MIT License",
+		"on GitHub",
+		`<p class="version">Version v1.2.3</p>`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("index.html missing %q", want)
+		}
+	}
+	if strings.Contains(html, "UVY") {
+		t.Error("index.html contains forbidden UVY brand abbreviation")
+	}
+	if strings.Contains(html, `style="`) {
+		t.Error("index.html contains inline style attribute violating CSP style-src 'self'")
+	}
+
+	// Verify .version is omitted completely when ShowVersion is false.
+	cfg.ShowVersion = false
+	serverNoVer, err := New(cfg, service, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rendered.Reset()
+	if err := serverNoVer.templates.ExecuteTemplate(&rendered, "index.html", IndexData{Allowed: cfg.AllowedList}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(rendered.String(), `class="version"`) || strings.Contains(rendered.String(), "v1.2.3") {
+		t.Error("footer rendered version when ShowVersion is false")
+	}
+}
+
+func TestOriginCheckBlocksCrossSitePost(t *testing.T) {
+	server := newTestServer(t)
+	handler := server.wrapWithOriginCheck(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	req := httptest.NewRequest(http.MethodPost, "/inspect", nil)
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	rec := httptest.NewRecorder()
+	handler(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", rec.Code)
+	}
+}
+
+func TestLoadingPollTargetsConnectedShellAndOpenTabTargetsExist(t *testing.T) {
+	server := newTestServer(t)
+
+	var loadingBuf bytes.Buffer
+	if err := server.templates.ExecuteTemplate(&loadingBuf, "results.html", ResultData{
+		Input:   "ghcr.io/example/app:latest",
+		Loading: &LoadingData{JobID: "abc123", Input: "ghcr.io/example/app:latest"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	loadingHTML := loadingBuf.String()
+	for _, want := range []string{`id="inspection-shell"`, `hx-target="#inspection-shell"`, `hx-swap="innerHTML"`} {
+		if !strings.Contains(loadingHTML, want) {
+			t.Errorf("loading shell missing %q", want)
+		}
+	}
+
+	report := &inspect.Report{
+		Registry: "ghcr.io", Repository: "example/app", ResolvedDigest: "sha256:abc",
+		TopLevel: inspect.TargetResult{Kind: "Image index"},
+		Platforms: []inspect.TargetResult{{
+			Name: "linux/amd64", Kind: "Platform manifest", OS: "linux", Architecture: "amd64",
+			Layers:       []inspect.LayerDescriptor{{Index: 1, Digest: "sha256:111", Size: 100}},
+			Config:       &inspect.ImageConfig{User: "65532:65532"},
+			Attestations: []inspect.Artifact{{ID: "att1", Provenance: &inspect.ProvenanceDetail{SLSAVersion: "SLSA v1.0"}}},
+			Signatures:   []inspect.Artifact{{ID: "sig1", Signature: &inspect.SignatureDetail{Signer: "test"}}},
+			SBOMs:        []inspect.Artifact{{ID: "sbom1", SBOM: &inspect.SBOMDetail{Format: "SPDX-2.3", TotalComponents: 1, TotalComponentsLabel: "1"}}},
+		}},
+	}
+	var reportBuf bytes.Buffer
+	if err := server.templates.ExecuteTemplate(&reportBuf, "result-panel.html", ResultData{Report: report}); err != nil {
+		t.Fatal(err)
+	}
+	reportHTML := reportBuf.String()
+	for _, tabID := range []string{"p0-tab-evidence", "p0-tab-sbom", "p0-tab-layers", "p0-tab-config"} {
+		if !strings.Contains(reportHTML, `data-open-tab="`+tabID+`"`) {
+			t.Errorf("missing quick-jump button for %s", tabID)
+		}
+		if !strings.Contains(reportHTML, `id="`+tabID+`" role="tab"`) {
+			t.Errorf("missing matching tab element for %s", tabID)
+		}
+	}
+}

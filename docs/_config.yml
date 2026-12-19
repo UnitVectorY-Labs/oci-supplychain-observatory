@@ -1,9 +1,13 @@
 title: oci-supplychain-observatory
 description: "Inspect public OCI image supply chain metadata, including signatures, attestations, and SBOMs."
 
-remote_theme: just-the-docs/just-the-docs@v0.12.0
+remote_theme: UnitVectorY-Labs/uvy-docs-theme@v0.4.0
 plugins:
   - jekyll-remote-theme
+
+uvy_docs:
+  license: "MIT License"
+  license_url: "https://github.com/UnitVectorY-Labs/oci-supplychain-observatory/blob/main/LICENSE"
 
 callouts:
   highlight:
@@ -24,7 +28,7 @@ callouts:
 mermaid:
   # Version of mermaid library
   # Pick an available version from https://cdn.jsdelivr.net/npm/mermaid/
-  version: "11.16.1" # MERMAIDVERSION
+  version: "12.3.0" # MERMAIDVERSION
 
 # External navigation links
 nav_external_links:
