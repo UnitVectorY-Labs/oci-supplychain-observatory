@@ -12,7 +12,8 @@ import (
 	"crypto/sha512"
 	"crypto/x509"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"strings"
 
@@ -136,7 +137,7 @@ func Artifact(raw []byte, annotations map[string]string, targetDigest string, cl
 			}
 			payloadStr, _ := doc["Payload"].(string)
 			payloadBytes := []byte(payloadStr)
-			if decoded, ok := decodeBase64Bytes(payloadStr); ok && json.Valid(decoded) {
+			if decoded, ok := decodeBase64Bytes(payloadStr); ok && jsontext.Value(decoded).IsValid() {
 				payloadBytes = decoded
 			}
 			sigBytes, ok := decodeBase64Bytes(sigB64)
